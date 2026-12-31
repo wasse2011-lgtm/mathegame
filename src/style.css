@@ -936,11 +936,16 @@ body {
    色を持たせておく。道が箱より短いときに見える下の余白は、地面の下の色でうめる。
    よこは むずかしさの列（ふつう・ハード・ベリーハード）。列の まんなかに 吸いつく */
 .path-scroll {
+  position: relative; z-index: 1;     /* うしろに のぞかせる板（.pull-peek）より 手前 */
   flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
+  /* たての はねかえりは 止める。はしから先の 引っぱりは main.ts の pullTo が 動かす
+     （両方が動くと、はなしたときに iOS の はねかえりが 送りと ぶつかる） */
+  overscroll-behavior: contain none;
   scroll-snap-type: x mandatory;
   background: var(--land-2, #9fd98a);
 }
+.path-scroll.pull-back { transition: transform .24s ease-out; }
+@media (prefers-reduced-motion: reduce) { .path-scroll.pull-back { transition: none; } }
 /* うつっている途中は さわれない（指で止めると、写しを外すときに位置がずれる）。
    送っているあいだは 吸いつきも切る（1コマずつ 列に吸いつかれて、送りが止まる） */
 .path-scroll.moving { pointer-events: none; scroll-snap-type: none; }
@@ -982,6 +987,53 @@ body {
 .path-land.locked { filter: saturate(.5) brightness(.9); }
 /* となりの せかいへ うつるときの、いまの道の写し。新しい道の上（下）に じかに並ぶ */
 .stage-path.ghost { pointer-events: none; }
+/* 上下の はしで さらに 引っぱると、地図の うしろから となりの せかいの はしが のぞく（main.ts の buildPeek）。
+   地面と道は、はなしたあとに 出てくる地図の はしと 同じに見えるように そろえてある */
+.pull-peek {
+  position: absolute; left: 0; right: 0; height: 130px; overflow: hidden; pointer-events: none;
+  display: flex; justify-content: center;
+}
+.pull-peek[hidden] { display: none; }
+.pull-peek.down { bottom: 0; align-items: flex-end; }
+.pull-peek.up { top: 0; align-items: flex-start; }
+.peek-board { position: absolute; left: 0; top: 0; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); }
+.peek-board .path-land { margin: 0; }
+.peek-road {
+  position: absolute; top: 0; bottom: 0; width: 48px; margin-left: -24px;
+  background: linear-gradient(90deg,
+    var(--road-edge) 0 5px, var(--road) 5px 19.5px,
+    color-mix(in srgb, var(--wc) 90%, var(--road)) 19.5px 28.5px,
+    var(--road) 28.5px 43px, var(--road-edge) 43px);
+}
+.pull-peek.locked .peek-road {
+  background: linear-gradient(90deg, var(--road-edge) 0 5px, var(--road) 5px 43px, var(--road-edge) 43px);
+  filter: saturate(.5) brightness(.9);
+}
+.peek-tag {
+  position: relative; margin: 8px 0; max-width: calc(100% - 1.6rem);
+  display: flex; align-items: center; gap: .5rem;
+  background: var(--paper); border: 3px solid var(--wc); border-radius: 999px;
+  padding: .15rem 1rem .15rem .2rem;
+}
+.pull-peek.locked .peek-tag { background: var(--paper-2); border-color: var(--line); }
+.pull-peek.ready .peek-tag { background: #fff3cf; border-color: var(--amber-dark); }
+/* あと どれだけ 引っぱるかは、せかいの しるしの まわりの わが ふさがっていくので 分かる */
+.pk-ring {
+  flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; padding: 4px;
+  background: conic-gradient(var(--wc) calc(var(--p, 0) * 1turn), var(--line) 0);
+}
+.pull-peek.ready .pk-ring { background: var(--amber-dark); }
+.pk-ring > span {
+  display: grid; place-items: center; height: 100%; border-radius: 50%;
+  background: var(--paper); font-size: 1.05rem; line-height: 1;
+}
+.pk-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.pk-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-text b { font-size: .92rem; }
+.pk-text span { font-size: .72rem; font-weight: 700; color: var(--ink-2); }
+/* 上へ 引っぱるときは、上の札が となりの せかいの札に かさなるので 消しておく */
+.tier-tabs { transition: opacity .15s; }
+.stage-view.pull-up .tier-tabs { opacity: 0; }
 /* 道。マスの中心どうしを main.ts の drawRoad が曲線でつなぐ。
    ふち → 道 → 「行った区間」の せかいの色の線 ／「まだの区間」の点線、の順に重ねる */
 .stage-path svg.road { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }

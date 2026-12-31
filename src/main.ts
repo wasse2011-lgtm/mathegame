@@ -44,6 +44,7 @@ import {
 } from './pets';
 import { mountTimerButton, refreshPlayClock, ringClocks, startPlayClock } from './playclock';
 import { Playground } from './playground';
+import { PULL_GO, watchPull, type PullDir } from './pull';
 import { initRanch, onRanchChange, renderRanch, startRanchIdle } from './ranch';
 import { initShop, onShopChange, renderShop, startShopIdle } from './shop';
 import { initTimer } from './timer';
@@ -1420,6 +1421,7 @@ function renderMap(): void {
   // （写しが残ったまま 別の道を描くと、写しを外したときに位置がずれる）
   endSlide?.();
   endPan?.();
+  dropPull();
   $('map-coins').textContent = String(profile().coins);
   if (mapView === 'worlds') renderWorldList();
   else renderStagePath();
@@ -1733,10 +1735,9 @@ function rowOf(w: World, tier: Tier, stage: number): number {
  *
  * @param focus 開いたときに どこを見せるか。
  *              'now' は いまの列（mapTier）の「いま ここ」（無ければ その列の スタート）、
- *              'end' は ふつうの列の いちばん下、
  *              'keep' は動かさない（となりの せかいへ つなぐときは slideToWorld が動かす）
  */
-function renderStagePath(focus: 'now' | 'end' | 'keep' = 'now'): void {
+function renderStagePath(focus: 'now' | 'keep' = 'now'): void {
   const w = worldById(mapWorld);
   $('world-view').hidden = true;
   $('stage-view').hidden = false;
@@ -1955,15 +1956,9 @@ function renderStagePath(focus: 'now' | 'end' | 'keep' = 'now'): void {
     drawRoad();
     if (focus === 'keep') return;
     const scroller = pathScroller();
-    if (focus === 'end') {
-      mapTier = 0;
-      scroller.scrollLeft = 0;
-      scroller.scrollTop = scroller.scrollHeight;
-    } else {
-      mapTier = want;
-      scroller.scrollLeft = tierLeft(want);
-      scroller.scrollTop = focusTop(path, scroller, want);
-    }
+    mapTier = want;
+    scroller.scrollLeft = tierLeft(want);
+    scroller.scrollTop = focusTop(path, scroller, want);
     renderTierHead(w);
   });
 }
@@ -2057,6 +2052,7 @@ let endPan: (() => void) | null = null;
 function panToTier(t: Tier): void {
   if (endSlide) return;
   endPan?.();
+  dropPull();
   const path = $('stage-path');
   const scroller = pathScroller();
   const toX = tierLeft(t);
@@ -2142,23 +2138,40 @@ let endSlide: (() => void) | null = null;
  * 着いたら写しを外し、同じ景色のまま scrollTop を付けかえる（画面は動かない）。
  *
  * @param dir 1 = つぎの せかい（下へ進む）、-1 = まえの せかい（上へ戻る）
+ * @param tier どの列を 見せたまま うつるか。札は ふつうの列にしかないので 0、
+ *             引っぱって うつるときは いま見ている列（よこに 飛ばない）
+ * @param pulled 引っぱって 地図が ずれている量（px）。そこから そのまま つづけて送る
  */
-function slideToWorld(id: number, dir: 1 | -1): void {
+function slideToWorld(id: number, dir: PullDir, tier: Tier = 0, pulled = 0): void {
   const path = $('stage-path');
   const scroller = path.parentElement as HTMLElement;
   if (endSlide) return;
   endPan?.();
-  // せかいの つなぎ目は ふつうの列にしかない。よこに送っていたら、ふつうの列へ戻してから うつる
-  mapTier = 0;
-  scroller.scrollLeft = 0;
-  // まえの せかいへ戻ったときは、つながっている下のはし（ボスと「つぎの せかいへ」）を見せる
-  const focus = dir > 0 ? 'now' : 'end';
+  dropPull();
+  mapTier = tier;
+  scroller.scrollLeft = tierLeft(tier);
+  // 止まるところ。つぎへは「いま ここ」（無ければ 上のはし）、まえへは つながっている下のはし
+  // （ボスと「つぎの せかいへ」）
+  const landing = () => {
+    if (dir < 0) return Math.max(0, path.offsetHeight - scroller.clientHeight);
+    return path.querySelector(`.node-row.t${tier} .stage-node.now`) ? focusTop(path, scroller, tier) : 0;
+  };
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (still) {
     mapWorld = id;
-    renderStagePath(focus);
+    renderStagePath('keep');
+    const put = () => {
+      if (mapWorld !== id || $('stage-view').hidden) return;
+      scroller.scrollLeft = tierLeft(tier);
+      scroller.scrollTop = landing();
+    };
+    put();
+    // 引っぱって はなした いきおいが 止まるまでに 流れたぶんを もどす
+    if (pulled) killFling(put);
     return;
   }
+
+  if (pulled) killFling();
 
   const ghost = path.cloneNode(true) as HTMLElement;
   ghost.removeAttribute('id');
@@ -2177,13 +2190,14 @@ function slideToWorld(id: number, dir: 1 | -1): void {
   renderStagePath('keep');
   if (dir > 0) scroller.insertBefore(ghost, path);
   else scroller.appendChild(ghost);
+  scroller.scrollLeft = tierLeft(tier);
   drawRoad();
 
   const gh = ghost.offsetHeight;
   const ph = path.offsetHeight;
   // 押した瞬間と同じ景色。つぎへ: 写しが上にある／まえへ: 写しが下にある
-  const from = dir > 0 ? oldTop : ph + oldTop;
-  const to = dir > 0 ? gh + focusTop(path, scroller) : Math.max(0, ph - scroller.clientHeight);
+  const from = dir > 0 ? oldTop + pulled : ph + oldTop - pulled;
+  const to = dir > 0 ? gh + landing() : landing();
   scroller.scrollTop = from;
   scroller.classList.add('moving');
 
@@ -2209,6 +2223,147 @@ function slideToWorld(id: number, dir: 1 | -1): void {
     else finish();
   };
   raf = requestAnimationFrame(step);
+}
+
+// ---------------------------------------------------------------- 引っぱって となりの せかいへ
+
+/** 引っぱったときに 地図が ずれる量の 上限（px）。近づくほど 重くなる */
+const PULL_MAX = 120;
+/** 引っぱりを もどす 動きの 長さ（ms）。CSS の .path-scroll.pull-back と そろえる */
+const PULL_BACK_MS = 240;
+
+/** いま 地図が ずれている量（px） */
+let pullShift = 0;
+let pullBackTimer = 0;
+/** 「はなすと いく」まで 引っぱったか（とどいた瞬間に 1回だけ 音を鳴らす） */
+let pullReady = false;
+
+/**
+ * 地図の うしろに、となりの せかいの はしを 用意する。
+ *
+ * 地面も道も slideToWorld で出てくる地図の はしと 同じに描いておく。はなした瞬間に
+ * ここから 本物の地図へ さしかわるので、ちがうと そこで 絵が とぶ。
+ */
+function buildPeek(dir: PullDir): void {
+  const w = worldById(mapWorld + dir);
+  const open = worldUnlocked(w.id);
+  const tier = visibleTier();
+  const peek = $('pull-peek');
+  peek.className = `pull-peek ${dir > 0 ? 'down' : 'up'}${open ? '' : ' locked'}`;
+  peek.style.setProperty('--wc', w.color);
+
+  const board = document.createElement('div');
+  board.className = 'peek-board';
+  board.style.width = `${colW * 3}px`;
+  board.style.transform = `translateX(${-pathScroller().scrollLeft}px)`;
+  for (const t of TIER_LIST) {
+    const look = mapLook(w.id, t);
+    // つぎの せかいは 上のはし、まえの せかいは 下のはしの 色
+    const color = look.land[dir > 0 ? 0 : 1];
+    const land = document.createElement('div');
+    land.className = `path-land t${t}${tierUnlocked(w, t) ? '' : ' locked'}`;
+    land.style.setProperty('--land-1', color);
+    land.style.setProperty('--land-2', color);
+    land.style.setProperty('--land-dot', look.dot);
+    board.appendChild(land);
+  }
+  const look = mapLook(w.id);
+  const road = document.createElement('i');
+  road.className = 'peek-road';
+  road.style.left = `${colW / 2}px`;
+  road.style.setProperty('--road', look.road);
+  road.style.setProperty('--road-edge', look.roadEdge);
+  board.appendChild(road);
+
+  const tag = document.createElement('div');
+  tag.className = 'peek-tag';
+  tag.innerHTML =
+    `<span class="pk-ring"><span>${open ? w.emoji : '🔒'}</span></span>` +
+    `<span class="pk-text"><b></b><span>${
+      open ? `${tierDef(tier).icon}${w.id}. ${w.name}` : 'ボスを たおすと ひらく'
+    }</span></span>`;
+  peek.replaceChildren(board, tag);
+}
+
+function pullTo(dir: PullDir, amount: number): void {
+  const peek = $('pull-peek');
+  const scroller = pathScroller();
+  if (pullShift === 0) {
+    clearTimeout(pullBackTimer);
+    scroller.classList.remove('pull-back');
+    buildPeek(dir);
+    peek.hidden = false;
+    $('stage-view').classList.toggle('pull-up', dir < 0);
+  }
+  pullShift = PULL_MAX * (1 - Math.exp(-amount / PULL_MAX));
+  scroller.style.transform = `translateY(${(-dir * pullShift).toFixed(1)}px)`;
+
+  const open = !peek.classList.contains('locked');
+  const ready = open && amount >= PULL_GO;
+  if (ready && !pullReady) sfx.tick();
+  pullReady = ready;
+  peek.classList.toggle('ready', ready);
+  peek.style.setProperty('--p', open ? Math.min(1, amount / PULL_GO).toFixed(3) : '0');
+  const text = !open ? 'つぎの せかい' : ready ? 'はなすと いくよ！' : 'もっと ひっぱって！';
+  const b = peek.querySelector('b') as HTMLElement;
+  if (b.textContent !== text) b.textContent = text;
+}
+
+/** 引っぱりを もどす。soft なら 地図が すっと もとの場所へ 帰る */
+function closePull(soft: boolean): void {
+  const scroller = pathScroller();
+  clearTimeout(pullBackTimer);
+  pullShift = 0;
+  pullReady = false;
+  scroller.style.transform = '';
+  scroller.classList.toggle('pull-back', soft);
+  $('stage-view').classList.remove('pull-up');
+  const done = () => {
+    scroller.classList.remove('pull-back');
+    $('pull-peek').hidden = true;
+  };
+  if (soft) pullBackTimer = window.setTimeout(done, PULL_BACK_MS);
+  else done();
+}
+
+/**
+ * 指を はなした いきおい（慣性）を 止める。止めないと、うつった先の地図が その いきおいで 流れて、
+ * 着く場所が ずれる（「動きを減らす」設定で 強く はじくと、つぎの地図の 下のはしまで 流れた）。
+ * すこしのあいだ スクロールできない箱に すると、ブラウザは 慣性を すてる。
+ * （2コマだけだと、すてる前に もどってしまうことが あった）
+ * スクロールバーが 場所をとる画面（パソコン）では、箱の はばが かわって 列が ずれるので しない
+ * （ホイールなので はなした いきおいも 無い）
+ *
+ * @param then 止まったあと、また スクロールできるように する直前に 呼ぶ
+ */
+function killFling(then?: () => void): void {
+  const scroller = pathScroller();
+  if (scroller.offsetWidth !== scroller.clientWidth) return;
+  scroller.style.overflow = 'hidden';
+  window.setTimeout(() => {
+    then?.();
+    scroller.style.overflow = '';
+  }, 150);
+}
+
+const forgetPull = watchPull(pathScroller(), {
+  can: (dir) => !endSlide && !endPan && WORLDS.some((w) => w.id === mapWorld + dir),
+  move: pullTo,
+  release: (dir) => {
+    const go = pullReady;
+    const shift = pullShift;
+    closePull(!go);
+    if (!go) return;
+    sfx.tap();
+    slideToWorld(mapWorld + dir, dir, visibleTier(), shift);
+  },
+  cancel: () => closePull(true),
+});
+
+/** 地図を ほかの理由で 動かす・描きなおす前に、引っぱりを なかったことにする */
+function dropPull(): void {
+  forgetPull();
+  closePull(false);
 }
 
 $('map-back').addEventListener('click', () => {

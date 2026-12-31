@@ -295,8 +295,10 @@
       </div>
 
       <!-- その せかいの みち。ふつう・ハード・ベリーハードの 3列が 左から右へ つながった 1枚の地図。
-           上の札は いま見ている列の しるしで、押すと その列へ よこに うつる -->
+           上の札は いま見ている列の しるしで、押すと その列へ よこに うつる。
+           pull-peek は、上下の はしで さらに 引っぱったときに 地図の うしろから のぞく となりの せかい -->
       <div class="stage-view" id="stage-view" hidden>
+        <div class="pull-peek" id="pull-peek" aria-hidden="true" hidden></div>
         <div class="tier-tabs" id="tier-tabs"></div>
         <div class="path-scroll">
           <div class="stage-path" id="stage-path"></div>
